@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<!--
+  Work Hours Tracker
+  ------------------
+  A simple one-page app for logging daily work hours.
+  - No install and no build step: open this file in any modern browser.
+  - All data stays in this browser (localStorage). Nothing is sent anywhere.
+  - Layout is in style.css, behaviour is in app.js.
+-->
+<html lang="en-CA">
+<head>
+  <meta charset="utf-8">
+  <!-- Makes the page fit phones and tablets instead of showing a zoomed-out desktop view -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work Hours Tracker</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+
+    <!-- ===== Header: app name and today's date ===== -->
+    <header class="app-header">
+      <h1>Work Hours</h1>
+      <p id="today-label" class="muted"><!-- filled in by app.js --></p>
+    </header>
+
+    <!-- ===== Clock card: the main clock in / clock out control ===== -->
+    <section class="card clock-card" aria-labelledby="clock-heading">
+      <h2 id="clock-heading" class="visually-hidden">Clock in or out</h2>
+
+      <!-- Shows "Not clocked in" or the running time of the open session -->
+      <p id="clock-status" class="clock-status">Not clocked in</p>
+      <p id="clock-timer" class="clock-timer" aria-live="polite">0:00:00</p>
+
+      <!-- Optional note for the session (what you worked on) -->
+      <label for="note-input" class="field-label">Note (optional)</label>
+      <input id="note-input" type="text" maxlength="200"
+             placeholder="e.g. Client website keyword research">
+
+      <!-- One button that switches between Clock in and Clock out -->
+      <button id="clock-button" class="btn btn-primary btn-big" type="button">Clock in</button>
+    </section>
+
+    <!-- ===== Today: total and list of today's entries ===== -->
+    <section class="card" aria-labelledby="today-heading">
+      <div class="card-head">
+        <h2 id="today-heading">Today</h2>
+        <p class="total">Total: <strong id="today-total">0h 00m</strong></p>
+      </div>
+      <ul id="today-list" class="entry-list"><!-- filled in by app.js --></ul>
+      <button id="add-entry-button" class="btn btn-secondary" type="button">+ Add entry by hand</button>
+    </section>
+
+    <!-- ===== This week: one bar per day, Monday to Sunday ===== -->
+    <section class="card" aria-labelledby="week-heading">
+      <div class="card-head">
+        <h2 id="week-heading">This week</h2>
+        <p class="total">Total: <strong id="week-total">0h 00m</strong></p>
+      </div>
+      <!-- Buttons to step back and forward one week at a time -->
+      <div class="week-nav">
+        <button id="prev-week" class="btn btn-small" type="button" aria-label="Previous week">&larr;</button>
+        <span id="week-range" class="muted"></span>
+        <button id="next-week" class="btn btn-small" type="button" aria-label="Next week">&rarr;</button>
+      </div>
+      <ul id="week-bars" class="week-bars"><!-- filled in by app.js --></ul>
+    </section>
+
+    <!-- ===== History: every past day with its entries ===== -->
+    <section class="card" aria-labelledby="history-heading">
+      <h2 id="history-heading">Past days</h2>
+      <div id="history"><!-- filled in by app.js --></div>
+    </section>
+
+    <!-- ===== Data: export and backup tools ===== -->
+    <section class="card" aria-labelledby="data-heading">
+      <h2 id="data-heading">Your data</h2>
+      <p class="muted small">
+        Your hours are saved in this browser only. Export a CSV for a spreadsheet,
+        or save a backup file to move your hours to another device.
+      </p>
+      <div class="button-row">
+        <button id="export-csv" class="btn btn-secondary" type="button">Export CSV</button>
+        <button id="backup-json" class="btn btn-secondary" type="button">Save backup</button>
+        <!-- The real file picker is hidden; the label acts as its button -->
+        <label class="btn btn-secondary" for="restore-json">Restore backup</label>
+        <input id="restore-json" type="file" accept="application/json,.json" hidden>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===== Edit dialog: used for both "edit entry" and "add entry by hand" ===== -->
+  <dialog id="edit-dialog" class="dialog">
+    <form id="edit-form" method="dialog">
+      <h2 id="edit-title">Edit entry</h2>
+
+      <label for="edit-start" class="field-label">Start</label>
+      <input id="edit-start" type="datetime-local" required>
+
+      <label for="edit-end" class="field-label">End</label>
+      <input id="edit-end" type="datetime-local" required>
+
+      <label for="edit-note" class="field-label">Note</label>
+      <input id="edit-note" type="text" maxlength="200">
+
+      <!-- Shown when the times don't make sense (e.g. end before start) -->
+      <p id="edit-error" class="error" role="alert" hidden></p>
+
+      <div class="button-row">
+        <button id="edit-save" class="btn btn-primary" type="submit" value="save">Save</button>
+        <button id="edit-cancel" class="btn btn-secondary" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

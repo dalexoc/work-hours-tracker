@@ -1,0 +1,599 @@
+/*
+  Work Hours Tracker: app logic
+  -----------------------------
+  Plain JavaScript, no libraries. Sections:
+    1. Storage      – load and save entries in the browser (localStorage)
+    2. Time helpers – date keys, formatting, durations
+    3. Clock in/out – start and stop a session
+    4. Rendering    – draw Today, This week and Past days
+    5. Edit dialog  – edit an entry or add one by hand
+    6. Export and backup – CSV export, JSON backup and restore
+    7. Start-up     – wire up buttons and draw the page
+
+  Data model: a single array of "entries". Each entry looks like:
+    {
+      id:    "k2x9...",               // unique id, used for edit and delete
+      start: "2027-01-01T13:00:00.000Z", // ISO date/time when work started
+      end:   "2027-01-01T15:30:00.000Z", // ISO date/time when work ended, or null while running
+      note:  "Client call"              // optional text
+    }
+  An entry counts toward the day it STARTED on (in the device's local time).
+  Only one entry can be running (end: null) at a time.
+*/
+
+"use strict";
+
+/* ===================== 1. Storage ===================== */
+
+// Key used in localStorage. The ".v1" lets a future version change the format safely.
+const STORAGE_KEY = "workHoursTracker.v1";
+
+/** Reads all entries from the browser. Returns [] if nothing is saved or data is broken. */
+function loadEntries() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidEntry) : [];
+  } catch (err) {
+    console.error("Could not read saved hours:", err);
+    return [];
+  }
+}
+
+/** Saves all entries to the browser. */
+function saveEntries() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+}
+
+/** Basic check that an object looks like an entry (used on load and on restore). */
+function isValidEntry(e) {
+  return e && typeof e.id === "string" &&
+    typeof e.start === "string" && !isNaN(Date.parse(e.start)) &&
+    (e.end === null || (typeof e.end === "string" && !isNaN(Date.parse(e.end))));
+}
+
+/** Makes a short unique id for a new entry. */
+function makeId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// All entries live in this array while the page is open.
+let entries = loadEntries();
+
+// Which week the "This week" card shows: 0 = this week, -1 = last week, and so on.
+let weekOffset = 0;
+
+// Id of the entry being edited in the dialog, or null when adding a new one.
+let editingId = null;
+
+/* ===================== 2. Time helpers ===================== */
+
+/** Returns a "YYYY-MM-DD" key for a date in LOCAL time (used to group entries by day). */
+function dayKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Turns a "YYYY-MM-DD" key back into a Date at local midnight. */
+function keyToDate(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** Length of an entry in milliseconds. A running entry counts up to "now". */
+function entryMs(entry, now = new Date()) {
+  const end = entry.end ? new Date(entry.end) : now;
+  return Math.max(0, end - new Date(entry.start));
+}
+
+/** Formats milliseconds as "2h 05m" (used for totals). */
+function formatHM(ms) {
+  const totalMinutes = Math.floor(ms / 60000);
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+/** Formats milliseconds as "1:02:03" (used for the live timer). */
+function formatHMS(ms) {
+  const totalSeconds = Math.floor(ms / 1000);
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/** Formats a time of day using the device's own 12 or 24-hour setting, e.g. "9:05 a.m.". */
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** Formats a day key as e.g. "Friday, January 1, 2027". */
+function formatLongDay(key) {
+  return keyToDate(key).toLocaleDateString([], {
+    weekday: "long", year: "numeric", month: "long", day: "numeric",
+  });
+}
+
+/** Converts an ISO string to the "YYYY-MM-DDTHH:MM" format a datetime-local input needs. */
+function toInputValue(iso) {
+  const d = new Date(iso);
+  return `${dayKey(d)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Returns the Monday (local midnight) of the week containing `date`. Weeks run Monday to Sunday. */
+function mondayOf(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const daysSinceMonday = (d.getDay() + 6) % 7; // getDay(): Sunday = 0, so shift to Monday = 0
+  d.setDate(d.getDate() - daysSinceMonday);
+  return d;
+}
+
+/** Total milliseconds worked on a given day key. */
+function totalForDay(key, now = new Date()) {
+  return entries
+    .filter((e) => dayKey(new Date(e.start)) === key)
+    .reduce((sum, e) => sum + entryMs(e, now), 0);
+}
+
+/** Entries for one day, oldest first. */
+function entriesForDay(key) {
+  return entries
+    .filter((e) => dayKey(new Date(e.start)) === key)
+    .sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/** The entry that is currently running (clocked in), or undefined. */
+function runningEntry() {
+  return entries.find((e) => e.end === null);
+}
+
+/* ===================== 3. Clock in / out ===================== */
+
+/** Clock in if not running; clock out if running. Called by the big button. */
+function toggleClock() {
+  const running = runningEntry();
+  const noteInput = document.getElementById("note-input");
+
+  if (running) {
+    // Clock out: close the open entry, keeping any note typed while it ran.
+    running.end = new Date().toISOString();
+    running.note = noteInput.value.trim();
+    noteInput.value = "";
+  } else {
+    // Clock in: start a new open entry.
+    entries.push({
+      id: makeId(),
+      start: new Date().toISOString(),
+      end: null,
+      note: noteInput.value.trim(),
+    });
+  }
+  saveEntries();
+  render();
+}
+
+/* ===================== 4. Rendering ===================== */
+
+/** Redraws every part of the page from the `entries` array. */
+function render() {
+  renderClock();
+  renderToday();
+  renderWeek();
+  renderHistory();
+}
+
+/** Updates the clock card: status text, live timer and button label. */
+function renderClock() {
+  const running = runningEntry();
+  const card = document.querySelector(".clock-card");
+  const button = document.getElementById("clock-button");
+  const status = document.getElementById("clock-status");
+  const timer = document.getElementById("clock-timer");
+  const noteInput = document.getElementById("note-input");
+
+  card.classList.toggle("is-running", Boolean(running));
+  button.classList.toggle("is-stop", Boolean(running));
+
+  if (running) {
+    status.textContent = `Clocked in since ${formatTime(running.start)}`;
+    timer.textContent = formatHMS(entryMs(running));
+    button.textContent = "Clock out";
+    // Show the running entry's note, unless the user is typing in the box right now.
+    if (document.activeElement !== noteInput && !noteInput.value) {
+      noteInput.value = running.note || "";
+    }
+  } else {
+    status.textContent = "Not clocked in";
+    timer.textContent = "0:00:00";
+    button.textContent = "Clock in";
+  }
+
+  document.getElementById("today-label").textContent = formatLongDay(dayKey(new Date()));
+}
+
+/**
+ * Builds one <li> row for an entry, with Edit and Delete buttons.
+ * Text is set with textContent (never innerHTML) so a note can't inject HTML.
+ */
+function buildEntryRow(entry) {
+  const li = document.createElement("li");
+  li.className = "entry";
+
+  const main = document.createElement("div");
+  main.className = "entry-main";
+
+  const times = document.createElement("div");
+  times.className = "entry-times";
+  times.textContent = `${formatTime(entry.start)} – ${entry.end ? formatTime(entry.end) : "now"}`;
+  main.appendChild(times);
+
+  if (entry.note) {
+    const note = document.createElement("div");
+    note.className = "entry-note";
+    note.textContent = entry.note;
+    main.appendChild(note);
+  }
+
+  const duration = document.createElement("span");
+  duration.className = "entry-duration";
+  duration.textContent = formatHM(entryMs(entry));
+
+  const actions = document.createElement("div");
+  actions.className = "entry-actions";
+
+  // Editing a running entry would be confusing, so only finished entries get Edit.
+  if (entry.end) {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-small";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => openEditDialog(entry.id));
+    actions.appendChild(editBtn);
+  }
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn btn-small btn-danger";
+  delBtn.textContent = "Delete";
+  delBtn.setAttribute("aria-label", `Delete entry starting ${formatTime(entry.start)}`);
+  delBtn.addEventListener("click", () => deleteEntry(entry.id));
+  actions.appendChild(delBtn);
+
+  li.append(main, duration, actions);
+  return li;
+}
+
+/** Shows "No entries yet" style text inside a list. */
+function buildEmptyRow(text) {
+  const li = document.createElement("li");
+  li.className = "empty";
+  li.textContent = text;
+  return li;
+}
+
+/** Draws the Today card: list of today's entries and the total. */
+function renderToday() {
+  const key = dayKey(new Date());
+  const list = document.getElementById("today-list");
+  const todays = entriesForDay(key);
+
+  list.replaceChildren(
+    ...(todays.length ? todays.map(buildEntryRow) : [buildEmptyRow("No hours logged today yet.")])
+  );
+  document.getElementById("today-total").textContent = formatHM(totalForDay(key));
+}
+
+/** Draws the This week card: one bar per day, Monday to Sunday, scaled to the longest day. */
+function renderWeek() {
+  const monday = mondayOf(new Date());
+  monday.setDate(monday.getDate() + weekOffset * 7);
+
+  // Build the 7 days of the chosen week with their totals.
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const key = dayKey(d);
+    days.push({ key, date: d, ms: totalForDay(key) });
+  }
+
+  const longest = Math.max(...days.map((d) => d.ms), 1); // avoid dividing by zero
+  const weekTotal = days.reduce((sum, d) => sum + d.ms, 0);
+  const todayKey = dayKey(new Date());
+
+  const bars = days.map((day) => {
+    const li = document.createElement("li");
+    li.className = "week-bar" + (day.key === todayKey ? " is-today" : "");
+
+    const name = document.createElement("span");
+    name.className = "week-day";
+    name.textContent = day.date.toLocaleDateString([], { weekday: "short" });
+
+    const track = document.createElement("div");
+    track.className = "week-track";
+    const fill = document.createElement("div");
+    fill.className = "week-fill";
+    fill.style.width = `${(day.ms / longest) * 100}%`;
+    track.appendChild(fill);
+
+    const hours = document.createElement("span");
+    hours.className = "week-hours";
+    hours.textContent = formatHM(day.ms);
+
+    li.append(name, track, hours);
+    return li;
+  });
+
+  document.getElementById("week-bars").replaceChildren(...bars);
+  document.getElementById("week-total").textContent = formatHM(weekTotal);
+
+  // Label like "Dec 28 – Jan 3"
+  const sunday = days[6].date;
+  const fmt = { month: "short", day: "numeric" };
+  document.getElementById("week-range").textContent =
+    `${monday.toLocaleDateString([], fmt)} – ${sunday.toLocaleDateString([], fmt)}`;
+
+  // Don't let the user step into future weeks.
+  document.getElementById("next-week").disabled = weekOffset >= 0;
+}
+
+/** Draws the Past days card: every day before today that has entries, newest first. */
+function renderHistory() {
+  const container = document.getElementById("history");
+  const todayKey = dayKey(new Date());
+
+  // Collect the unique day keys that have entries, excluding today.
+  const keys = [...new Set(entries.map((e) => dayKey(new Date(e.start))))]
+    .filter((k) => k !== todayKey)
+    .sort()
+    .reverse();
+
+  if (!keys.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Past days will show here.";
+    container.replaceChildren(p);
+    return;
+  }
+
+  const blocks = keys.map((key) => {
+    const block = document.createElement("div");
+    block.className = "history-day";
+
+    const heading = document.createElement("h3");
+    const label = document.createElement("span");
+    label.textContent = formatLongDay(key);
+    const total = document.createElement("span");
+    total.textContent = formatHM(totalForDay(key));
+    heading.append(label, total);
+
+    const list = document.createElement("ul");
+    list.className = "entry-list";
+    list.append(...entriesForDay(key).map(buildEntryRow));
+
+    block.append(heading, list);
+    return block;
+  });
+
+  container.replaceChildren(...blocks);
+}
+
+/** Deletes an entry after asking the user to confirm. */
+function deleteEntry(id) {
+  if (!confirm("Delete this entry? This can't be undone.")) return;
+  entries = entries.filter((e) => e.id !== id);
+  saveEntries();
+  render();
+}
+
+/* ===================== 5. Edit dialog ===================== */
+
+/**
+ * Opens the dialog.
+ * - With an id: edit that entry.
+ * - Without an id: add a new entry by hand (defaults to the last hour).
+ */
+function openEditDialog(id = null) {
+  editingId = id;
+  const dialog = document.getElementById("edit-dialog");
+  const errorBox = document.getElementById("edit-error");
+  errorBox.hidden = true;
+
+  if (id) {
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return;
+    document.getElementById("edit-title").textContent = "Edit entry";
+    document.getElementById("edit-start").value = toInputValue(entry.start);
+    document.getElementById("edit-end").value = toInputValue(entry.end);
+    document.getElementById("edit-note").value = entry.note || "";
+  } else {
+    const now = new Date();
+    const anHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+    document.getElementById("edit-title").textContent = "Add entry";
+    document.getElementById("edit-start").value = toInputValue(anHourAgo.toISOString());
+    document.getElementById("edit-end").value = toInputValue(now.toISOString());
+    document.getElementById("edit-note").value = "";
+  }
+
+  dialog.showModal();
+}
+
+/** Checks the dialog's values and saves them. Keeps the dialog open if something is wrong. */
+function saveEditDialog(event) {
+  event.preventDefault(); // we close the dialog ourselves after checking the values
+
+  const startValue = document.getElementById("edit-start").value;
+  const endValue = document.getElementById("edit-end").value;
+  const note = document.getElementById("edit-note").value.trim();
+  const errorBox = document.getElementById("edit-error");
+
+  // A datetime-local value has no time zone, so new Date() reads it as local time.
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+
+  let problem = "";
+  if (!startValue || !endValue || isNaN(start) || isNaN(end)) problem = "Please fill in both times.";
+  else if (end <= start) problem = "The end time must be after the start time.";
+  else if (end - start > 24 * 60 * 60 * 1000) problem = "An entry can't be longer than 24 hours.";
+
+  if (problem) {
+    errorBox.textContent = problem;
+    errorBox.hidden = false;
+    return;
+  }
+
+  if (editingId) {
+    // Update the existing entry in place.
+    const entry = entries.find((e) => e.id === editingId);
+    if (entry) {
+      entry.start = start.toISOString();
+      entry.end = end.toISOString();
+      entry.note = note;
+    }
+  } else {
+    // Add a brand-new finished entry.
+    entries.push({ id: makeId(), start: start.toISOString(), end: end.toISOString(), note });
+  }
+
+  saveEntries();
+  document.getElementById("edit-dialog").close();
+  render();
+}
+
+/* ===================== 6. Export and backup ===================== */
+
+/** Starts a download of `text` as a file named `filename`. */
+function downloadFile(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Wraps a value in quotes for CSV and doubles any quotes inside it. */
+function csvCell(value) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+/**
+ * Exports finished entries as a CSV file that opens in Excel or Google Sheets.
+ * Columns: Date, Start, End, Hours (decimal, e.g. 2.50), Note.
+ */
+function exportCsv() {
+  const finished = entries
+    .filter((e) => e.end)
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  if (!finished.length) {
+    alert("There are no finished entries to export yet.");
+    return;
+  }
+
+  const rows = [["Date", "Start", "End", "Hours", "Note"]];
+  for (const e of finished) {
+    rows.push([
+      dayKey(new Date(e.start)),
+      formatTime(e.start),
+      formatTime(e.end),
+      (entryMs(e) / 3600000).toFixed(2),
+      e.note || "",
+    ]);
+  }
+
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  downloadFile(`work-hours-${dayKey(new Date())}.csv`, csv, "text/csv");
+}
+
+/** Saves every entry (including a running one) to a JSON backup file. */
+function backupJson() {
+  const data = { app: "work-hours-tracker", version: 1, exported: new Date().toISOString(), entries };
+  downloadFile(`work-hours-backup-${dayKey(new Date())}.json`, JSON.stringify(data, null, 2), "application/json");
+}
+
+/** Reads a backup file chosen by the user and replaces the current entries with it. */
+function restoreJson(event) {
+  const file = event.target.files[0];
+  event.target.value = ""; // reset so the same file can be picked again later
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      const incoming = Array.isArray(data) ? data : data.entries;
+      if (!Array.isArray(incoming)) throw new Error("No entries found in the file.");
+
+      const valid = incoming.filter(isValidEntry);
+      if (!confirm(`Replace your current hours with ${valid.length} entries from this backup?`)) return;
+
+      entries = valid;
+      saveEntries();
+      render();
+    } catch (err) {
+      alert("That file couldn't be read as a Work Hours backup.");
+      console.error(err);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ===================== 7. Start-up ===================== */
+
+document.getElementById("clock-button").addEventListener("click", toggleClock);
+document.getElementById("add-entry-button").addEventListener("click", () => openEditDialog());
+document.getElementById("edit-form").addEventListener("submit", saveEditDialog);
+document.getElementById("edit-cancel").addEventListener("click", () => document.getElementById("edit-dialog").close());
+document.getElementById("prev-week").addEventListener("click", () => { weekOffset--; renderWeek(); });
+document.getElementById("next-week").addEventListener("click", () => { weekOffset = Math.min(0, weekOffset + 1); renderWeek(); });
+document.getElementById("export-csv").addEventListener("click", exportCsv);
+document.getElementById("backup-json").addEventListener("click", backupJson);
+document.getElementById("restore-json").addEventListener("change", restoreJson);
+
+// Save the note while a session is running, so it isn't lost if the page closes.
+document.getElementById("note-input").addEventListener("input", (event) => {
+  const running = runningEntry();
+  if (running) {
+    running.note = event.target.value.trim();
+    saveEntries();
+  }
+});
+
+// If the app is open in two tabs, keep them in step when one of them saves.
+window.addEventListener("storage", (event) => {
+  if (event.key === STORAGE_KEY) {
+    entries = loadEntries();
+    render();
+  }
+});
+
+// Tick once a second while the page is open.
+// - Every second while clocked in: update only the live timer and today's total (cheap,
+//   and doesn't rebuild the lists, so it never swallows a tap on Edit or Delete).
+// - Once a minute while clocked in, or when the date changes at midnight: redraw everything,
+//   so the minute totals in the lists and week bars stay current.
+let lastDay = dayKey(new Date());
+let lastMinute = new Date().getMinutes();
+setInterval(() => {
+  const now = new Date();
+  const nowDay = dayKey(now);
+  const running = runningEntry();
+
+  if (nowDay !== lastDay || (running && now.getMinutes() !== lastMinute)) {
+    render();
+  } else if (running) {
+    renderClock();
+    document.getElementById("today-total").textContent = formatHM(totalForDay(nowDay, now));
+  }
+  lastDay = nowDay;
+  lastMinute = now.getMinutes();
+}, 1000);
+
+render();

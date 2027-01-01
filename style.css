@@ -1,0 +1,251 @@
+/*
+  Work Hours Tracker: styles
+  --------------------------
+  Plain CSS, no framework. Sections:
+    1. Colours and base settings (CSS variables, light and dark)
+    2. Layout and cards
+    3. Clock card
+    4. Entry lists
+    5. Week bars
+    6. Buttons and form fields
+    7. Edit dialog
+    8. Helpers
+*/
+
+/* ---------- 1. Colours and base settings ---------- */
+
+/* Change colours here; every other rule uses these variables. */
+:root {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --text: #1d2330;
+  --muted: #667085;
+  --border: #e2e5ea;
+  --accent: #2563eb;        /* main blue: Clock in, Save, week bars */
+  --accent-text: #ffffff;
+  --danger: #c2410c;        /* Clock out and Delete */
+  --radius: 14px;
+  --tap: 48px;              /* minimum height for anything you tap (good for tablets) */
+}
+
+/* Dark colours, used automatically when the device is set to dark mode */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b;
+    --card: #1c212b;
+    --text: #e8ebf0;
+    --muted: #9aa3b2;
+    --border: #2c3340;
+    --accent: #4f8cff;
+    --danger: #f97343;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+h1, h2 { margin: 0; line-height: 1.2; }
+h1 { font-size: 1.7rem; }
+h2 { font-size: 1.15rem; }
+
+/* ---------- 2. Layout and cards ---------- */
+
+/* Keeps the app a comfortable reading width on big screens */
+.app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+}
+
+.app-header { margin-bottom: 16px; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin-bottom: 16px;
+}
+
+/* Heading on the left, total on the right */
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.total { margin: 0; color: var(--muted); }
+.total strong { color: var(--text); }
+
+/* ---------- 3. Clock card ---------- */
+
+.clock-card { text-align: center; }
+
+.clock-status { margin: 0; color: var(--muted); }
+
+/* Big running timer; tabular numbers stop the digits from jumping around */
+.clock-timer {
+  margin: 4px 0 16px;
+  font-size: 3rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Class added by app.js while a session is running */
+.clock-card.is-running .clock-status { color: var(--accent); font-weight: 600; }
+
+.clock-card .field-label,
+.clock-card input { text-align: left; }
+
+/* ---------- 4. Entry lists ---------- */
+
+.entry-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.entry:first-child { border-top: none; }
+
+.entry-main { flex: 1; min-width: 0; }
+.entry-times { font-variant-numeric: tabular-nums; }
+.entry-note {
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.entry-duration { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.entry-actions { display: flex; gap: 6px; }
+
+.empty { color: var(--muted); padding: 6px 0; margin: 0; }
+
+/* One past day in the history list */
+.history-day { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.history-day:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+.history-day h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* ---------- 5. Week bars ---------- */
+
+.week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.week-bars { list-style: none; margin: 0; padding: 0; }
+
+/* Each row: day name | bar | hours */
+.week-bar {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr 4.6rem;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.week-bar.is-today .week-day { font-weight: 700; color: var(--accent); }
+
+.week-track {
+  height: 14px;
+  background: var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+/* Width is set by app.js as a percentage of the longest day */
+.week-fill { height: 100%; background: var(--accent); border-radius: 7px; }
+
+.week-hours { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+
+/* ---------- 6. Buttons and form fields ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  padding: 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn-big { width: 100%; min-height: 60px; font-size: 1.2rem; font-weight: 600; margin-top: 14px; }
+
+/* Clock out button turns orange so it's clearly different from Clock in */
+.btn-primary.is-stop { background: var(--danger); border-color: var(--danger); }
+
+.btn-secondary { background: transparent; }
+.btn-small { min-height: 40px; padding: 0 12px; }
+.btn-danger { color: var(--danger); }
+
+.button-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+
+.field-label { display: block; margin: 10px 0 4px; font-size: 0.9rem; color: var(--muted); }
+
+input[type="text"],
+input[type="datetime-local"] {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+/* ---------- 7. Edit dialog ---------- */
+
+.dialog {
+  width: min(92vw, 440px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  padding: 20px;
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+
+.error { color: var(--danger); margin: 10px 0 0; }
+
+/* ---------- 8. Helpers ---------- */
+
+.muted { color: var(--muted); }
+.small { font-size: 0.9rem; }
+
+/* Hides text visually but keeps it for screen readers */
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
