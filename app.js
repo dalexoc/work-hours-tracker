@@ -9,7 +9,8 @@
     5. Edit dialog  – edit an entry or add one by hand
     6. Export and backup – CSV export, JSON backup and restore
     7. Import CSV   – bring in hours from a spreadsheet export
-    8. Start-up     – wire up buttons and draw the page
+    8. Sync         – keep the same hours on every device through a Google Sheet
+    9. Start-up     – wire up buttons and draw the page
 
   Data model: a single array of "entries". Each entry looks like:
     {
@@ -17,7 +18,8 @@
       start: "2027-01-01T13:00:00.000Z", // ISO date/time when work started
       end:   "2027-01-01T15:30:00.000Z", // ISO date/time when work ended, or null while running
       project: "Client website",        // optional project or client name (added Jan 1, 2027)
-      note:  "Client call"              // optional text
+      note:  "Client call",             // optional text
+      updated: "2027-01-01T15:31:00.000Z" // when this entry last changed (used by sync)
     }
   Entries saved before the project field existed simply have no project; that's fine.
   An entry counts toward the day it STARTED on (in the device's local time).
@@ -62,6 +64,42 @@ function makeId() {
 
 // All entries live in this array while the page is open.
 let entries = loadEntries();
+
+/*
+  Changes waiting to be sent to the sync sheet, keyed by entry id.
+  Each value is a copy of the entry, or { id, deleted: true, updated } for a delete.
+  Kept in localStorage so nothing is lost if the page closes before it syncs.
+*/
+const PENDING_KEY = "workHoursTracker.pending.v1";
+let pending = loadPending();
+
+function loadPending() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PENDING_KEY) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function savePending() {
+  localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+}
+
+/** Call after changing an entry: stamps the time and queues it for the next sync. */
+function markChanged(entry) {
+  entry.updated = new Date().toISOString();
+  pending[entry.id] = { ...entry };
+  savePending();
+  scheduleSync();
+}
+
+/** Call after deleting an entry: queues the delete so other devices remove it too. */
+function markDeleted(id) {
+  pending[id] = { id, deleted: true, updated: new Date().toISOString() };
+  savePending();
+  scheduleSync();
+}
 
 // Which week the "This week" card shows: 0 = this week, -1 = last week, and so on.
 let weekOffset = 0;
@@ -172,15 +210,18 @@ function toggleClock() {
     running.note = noteInput.value.trim();
     noteInput.value = "";
     projectInput.value = "";
+    markChanged(running);
   } else {
     // Clock in: start a new open entry.
-    entries.push({
+    const entry = {
       id: makeId(),
       start: new Date().toISOString(),
       end: null,
       project: projectInput.value.trim(),
       note: noteInput.value.trim(),
-    });
+    };
+    entries.push(entry);
+    markChanged(entry);
   }
   saveEntries();
   render();
@@ -426,6 +467,7 @@ function renderHistory() {
 function deleteEntry(id) {
   if (!confirm("Delete this entry? This can't be undone.")) return;
   entries = entries.filter((e) => e.id !== id);
+  markDeleted(id);
   saveEntries();
   render();
 }
@@ -497,10 +539,13 @@ function saveEditDialog(event) {
       entry.end = end.toISOString();
       entry.project = project;
       entry.note = note;
+      markChanged(entry);
     }
   } else {
     // Add a brand-new finished entry.
-    entries.push({ id: makeId(), start: start.toISOString(), end: end.toISOString(), project, note });
+    const entry = { id: makeId(), start: start.toISOString(), end: end.toISOString(), project, note };
+    entries.push(entry);
+    markChanged(entry);
   }
 
   saveEntries();
@@ -588,7 +633,11 @@ function restoreJson(event) {
       const valid = incoming.filter(isValidEntry);
       if (!confirm(`Replace your current hours with ${valid.length} entries from this backup?`)) return;
 
+      // Tell sync about the swap: entries not in the backup are deleted, the backup's are saved.
+      const keep = new Set(valid.map((e) => e.id));
+      entries.filter((e) => !keep.has(e.id)).forEach((e) => markDeleted(e.id));
       entries = valid;
+      entries.forEach(markChanged);
       saveEntries();
       render();
     } catch (err) {
@@ -714,13 +763,15 @@ function importCsvText(text) {
     if (existing.has(key)) { result.duplicates++; continue; }
     existing.add(key);
 
-    entries.push({
+    const entry = {
       id: makeId(),
       start: start.toISOString(),
       end: end.toISOString(),
       project: cellAt(row, cols.project).slice(0, 80),
       note: cellAt(row, cols.note).slice(0, 200),
-    });
+    };
+    entries.push(entry);
+    markChanged(entry);
     result.added++;
   }
   return result;
@@ -761,7 +812,190 @@ function importCsv(event) {
   reader.readAsText(file);
 }
 
-/* ===================== 8. Start-up ===================== */
+/* ===================== 8. Sync ===================== */
+
+/*
+  Sync keeps the same hours on every device by sending them to a small Google Apps Script
+  (google-apps-script/Code.gs in this repo) that saves them in the user's own Google Sheet.
+
+  How a sync works:
+    1. Send every change waiting in `pending` to the script.
+    2. The script saves them (newest change wins) and replies with the full list of entries.
+    3. Replace the local list with that reply, keeping any change made while the request ran.
+  It runs when the page opens, when you come back to it, a moment after each change,
+  and once a minute while the page is open. Without sync set up, the app works as before,
+  with hours kept only in this browser.
+*/
+
+// The script link and passphrase for this device. Kept in this browser only, never in the code.
+const SYNC_KEY = "workHoursTracker.sync.v1";
+let syncSettings = loadSyncSettings();
+let syncInFlight = false;   // true while a request is running
+let syncAgain = false;      // a change came in during a request, so sync once more after it
+let syncTimer = null;       // timer for the "moment after a change" sync
+
+function loadSyncSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SYNC_KEY) || "null");
+    return parsed && parsed.url && parsed.passphrase ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** Only links to Google Apps Script web apps are accepted, so hours can't be sent anywhere else. */
+function isScriptUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "script.google.com" && u.pathname.startsWith("/macros/");
+  } catch (err) {
+    return false;
+  }
+}
+
+/** Shows the sync state in the card's corner. tone: "ok", "error" or "" (plain). */
+function setSyncStatus(text, tone = "") {
+  const status = document.getElementById("sync-status");
+  status.textContent = text;
+  status.classList.toggle("is-ok", tone === "ok");
+  status.classList.toggle("is-error", tone === "error");
+}
+
+/** Shows or hides the connect form and the connected buttons to match this device's state. */
+function renderSyncCard() {
+  const connected = Boolean(syncSettings);
+  document.getElementById("sync-form").hidden = connected;
+  document.getElementById("sync-connected").hidden = !connected;
+  if (!connected) setSyncStatus("Not set up on this device");
+}
+
+/** Short message under the sync buttons (e.g. "Setup link copied"). */
+function showSyncMessage(text) {
+  const box = document.getElementById("sync-message");
+  box.textContent = text;
+  box.hidden = !text;
+}
+
+/** Waits a moment after a change, then syncs (so typing a note doesn't send every letter). */
+function scheduleSync() {
+  if (!syncSettings) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 1500);
+}
+
+/** Sends pending changes and pulls the full list. Safe to call any time. */
+async function syncNow() {
+  if (!syncSettings) return;
+  if (syncInFlight) { syncAgain = true; return; }
+  syncInFlight = true;
+  setSyncStatus("Syncing…");
+
+  const sent = { ...pending };
+  try {
+    // "text/plain" keeps this a simple request, which Google's script server accepts from a web page.
+    const response = await fetch(syncSettings.url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ passphrase: syncSettings.passphrase, changes: Object.values(sent) }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || "The sync script said no.");
+
+    // Changes that were sent and haven't changed since are done.
+    for (const id of Object.keys(sent)) {
+      if (pending[id] && pending[id].updated === sent[id].updated) delete pending[id];
+    }
+    savePending();
+
+    // The script's list is now the truth, plus anything changed here while the request ran.
+    const merged = new Map(data.entries.filter(isValidEntry).map((e) => [e.id, e]));
+    for (const change of Object.values(pending)) {
+      if (change.deleted) merged.delete(change.id);
+      else merged.set(change.id, change);
+    }
+    entries = [...merged.values()];
+    saveEntries();
+    render();
+    setSyncStatus(`Synced at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, "ok");
+  } catch (err) {
+    console.error("Sync failed:", err);
+    const offline = !navigator.onLine;
+    setSyncStatus(offline ? "Offline, will sync later" : "Sync problem", "error");
+    if (!offline) showSyncMessage(`Couldn't sync: ${err.message}`);
+  } finally {
+    syncInFlight = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(); }
+  }
+}
+
+/** Saves the link and passphrase for this device, then uploads what's here and pulls the rest. */
+function connectSync(url, passphrase) {
+  url = url.trim();
+  if (!isScriptUrl(url)) {
+    showSyncMessage("That doesn't look like a Google script web app link (https://script.google.com/macros/…).");
+    return false;
+  }
+  syncSettings = { url, passphrase };
+  localStorage.setItem(SYNC_KEY, JSON.stringify(syncSettings));
+
+  // Queue everything on this device. Entries keep their own "updated" time (or a very old one),
+  // so if the sheet already has a newer version of an entry, the sheet's version wins.
+  for (const e of entries) {
+    if (!pending[e.id]) pending[e.id] = { ...e, updated: e.updated || "1970-01-01T00:00:00.000Z" };
+  }
+  savePending();
+  showSyncMessage("");
+  renderSyncCard();
+  syncNow();
+  return true;
+}
+
+/** Forgets the link and passphrase on this device. Hours stay here and in the sheet. */
+function disconnectSync() {
+  if (!confirm("Stop syncing on this device? Your hours stay here and in your Google Sheet.")) return;
+  syncSettings = null;
+  localStorage.removeItem(SYNC_KEY);
+  showSyncMessage("");
+  renderSyncCard();
+}
+
+/*
+  Setup link: a link to this app with the script link and passphrase after a "#".
+  Opening it on another device connects that device in one tap. The part after "#" is never
+  sent to GitHub's servers, but the link works like a key, so keep it private.
+*/
+function makeSetupLink() {
+  const data = btoa(unescape(encodeURIComponent(JSON.stringify(syncSettings))));
+  return `${location.origin}${location.pathname}#sync=${data}`;
+}
+
+async function copySetupLink() {
+  const link = makeSetupLink();
+  try {
+    await navigator.clipboard.writeText(link);
+    showSyncMessage("Setup link copied. Open it once on each of your other devices. Keep it private: it works like a key.");
+  } catch (err) {
+    // Clipboard blocked: show the link so it can be copied by hand.
+    showSyncMessage(link);
+  }
+}
+
+/** If the page was opened with a setup link, connect this device and tidy the address bar. */
+function connectFromSetupLink() {
+  const match = location.hash.match(/^#sync=(.+)$/);
+  if (!match) return;
+  history.replaceState(null, "", location.pathname); // remove the key from the address bar
+  try {
+    const settings = JSON.parse(decodeURIComponent(escape(atob(match[1]))));
+    if (settings && settings.url && settings.passphrase && connectSync(settings.url, settings.passphrase)) {
+      showSyncMessage("This device is now connected.");
+    }
+  } catch (err) {
+    showSyncMessage("That setup link couldn't be read.");
+  }
+}
+
+/* ===================== 9. Start-up ===================== */
 
 document.getElementById("clock-button").addEventListener("click", toggleClock);
 document.getElementById("add-entry-button").addEventListener("click", () => openEditDialog());
@@ -775,12 +1009,29 @@ document.getElementById("restore-json").addEventListener("change", restoreJson);
 document.getElementById("import-csv").addEventListener("change", importCsv);
 document.getElementById("history-more").addEventListener("click", () => { historyLimit += HISTORY_PAGE; renderHistory(); });
 
+// Sync card buttons
+document.getElementById("sync-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  connectSync(document.getElementById("sync-url").value, document.getElementById("sync-pass").value);
+  document.getElementById("sync-pass").value = "";
+});
+document.getElementById("sync-now").addEventListener("click", syncNow);
+document.getElementById("sync-copy-link").addEventListener("click", copySetupLink);
+document.getElementById("sync-disconnect").addEventListener("click", disconnectSync);
+
+// Sync when coming back to the app (switching tabs or apps) and when the connection returns.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
+window.addEventListener("online", syncNow);
+// And once a minute while the app is open and showing, to pick up changes from other devices.
+setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 60000);
+
 // Save the note and project while a session is running, so they aren't lost if the page closes.
 document.getElementById("note-input").addEventListener("input", (event) => {
   const running = runningEntry();
   if (running) {
     running.note = event.target.value.trim();
     saveEntries();
+    markChanged(running);
   }
 });
 document.getElementById("project-input").addEventListener("input", (event) => {
@@ -788,6 +1039,7 @@ document.getElementById("project-input").addEventListener("input", (event) => {
   if (running) {
     running.project = event.target.value.trim();
     saveEntries();
+    markChanged(running);
   }
 });
 
@@ -797,6 +1049,7 @@ window.addEventListener("storage", (event) => {
     entries = loadEntries();
     render();
   }
+  if (event.key === PENDING_KEY) pending = loadPending();
 });
 
 // Tick once a second while the page is open.
@@ -821,4 +1074,8 @@ setInterval(() => {
   lastMinute = now.getMinutes();
 }, 1000);
 
+// First draw, then connect from a setup link if the page was opened with one, then sync.
 render();
+renderSyncCard();
+connectFromSetupLink();
+syncNow();

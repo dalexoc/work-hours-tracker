@@ -211,6 +211,8 @@ h2 { font-size: 1.15rem; }
 .field-label { display: block; margin: 10px 0 4px; font-size: 0.9rem; color: var(--muted); }
 
 input[type="text"],
+input[type="url"],
+input[type="password"],
 input[type="datetime-local"] {
   width: 100%;
   min-height: var(--tap);
@@ -254,3 +256,9 @@ input[type="datetime-local"] {
 
 /* Project name shown before the note in each entry row */
 .entry-project { font-weight: 600; color: var(--text); }
+
+/* ---------- 10. Sync (added Jan 1, 2027) ---------- */
+
+/* Status colours: set by app.js as the sync state changes */
+#sync-status.is-ok { color: var(--accent); }
+#sync-status.is-error { color: var(--danger); }

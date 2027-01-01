@@ -79,6 +79,39 @@
       <button id="history-more" class="btn btn-secondary" type="button" hidden>Show 30 more days</button>
     </section>
 
+    <!-- ===== Sync: keep the same hours on every device (added Jan 1, 2027) ===== -->
+    <section class="card" aria-labelledby="sync-heading">
+      <div class="card-head">
+        <h2 id="sync-heading">Sync between devices</h2>
+        <!-- e.g. "Synced at 2:31 PM" or "Not set up on this device" -->
+        <p id="sync-status" class="total" role="status">Not set up</p>
+      </div>
+      <p class="muted small">
+        Keeps your hours in your own Google Sheet, so your tablet, phone and computer all show
+        the same hours. Setup steps are in the README on GitHub.
+      </p>
+
+      <!-- Shown when this device isn't connected yet -->
+      <form id="sync-form">
+        <label for="sync-url" class="field-label">Google script web app link</label>
+        <input id="sync-url" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+               autocomplete="off" required>
+        <label for="sync-pass" class="field-label">Passphrase</label>
+        <input id="sync-pass" type="password" autocomplete="off" required>
+        <div class="button-row">
+          <button class="btn btn-primary" type="submit">Connect</button>
+        </div>
+      </form>
+
+      <!-- Shown once this device is connected -->
+      <div id="sync-connected" class="button-row" hidden>
+        <button id="sync-now" class="btn btn-secondary" type="button">Sync now</button>
+        <button id="sync-copy-link" class="btn btn-secondary" type="button">Copy setup link</button>
+        <button id="sync-disconnect" class="btn btn-secondary btn-danger" type="button">Disconnect</button>
+      </div>
+      <p id="sync-message" class="small" hidden></p>
+    </section>
+
     <!-- ===== Data: export and backup tools ===== -->
     <section class="card" aria-labelledby="data-heading">
       <h2 id="data-heading">Your data</h2>

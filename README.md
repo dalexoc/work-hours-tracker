@@ -15,7 +15,8 @@ It's one web page made of three files. There's nothing to install, no account an
 - **Edit or delete** any session, or **add one by hand** if you forgot to clock in
 - **Export CSV** to open your hours in Excel or Google Sheets
 - **Import CSV** to bring in hours from a spreadsheet
-- **Save backup / Restore backup** to move your hours to another device
+- **Sync between devices** so your tablet, phone and computer show the same hours (optional, needs a one-time setup)
+- **Save backup / Restore backup** to keep a copy of your hours in a file
 
 ## How to open it
 
@@ -31,12 +32,43 @@ The easiest way is to put the app online (see "Running it online" below) and ope
 
 ## Where your hours are saved
 
-Your hours are saved **in the browser you use the app in** (this is called localStorage). That means:
+Your hours are always saved **in the browser you use the app in** (this is called localStorage).
 
-- Nothing is sent to the internet. Your hours stay on your device.
-- Each browser and device keeps its own copy. Hours logged on your tablet won't show on your computer by themselves.
-- To move your hours, tap **Save backup** on one device, then **Restore backup** on the other.
-- Clearing your browser's history or site data can erase your hours, so export a CSV or save a backup now and then.
+- **Without sync:** nothing is sent to the internet. Each browser and device keeps its own copy, so hours logged on your tablet won't show on your computer.
+- **With sync turned on:** the app also sends your hours to a Google Sheet in your own Google account, and every connected device reads them from there. See "Syncing between devices" below.
+- Clearing your browser's history or site data can erase the copy in that browser, so export a CSV or save a backup now and then (or use sync, which keeps a copy in your sheet).
+
+## Syncing between devices
+
+Sync uses a small script that runs in your own Google account (`google-apps-script/Code.gs` in this repo) and keeps your hours in a Google Sheet called "Work Hours Tracker data". Your hours never go to GitHub or anyone else. Setup takes about 10 minutes and is easiest on a computer.
+
+### Step 1: Make the script (once)
+
+1. Go to [script.google.com](https://script.google.com), signed in to your Google account, and click **New project**.
+2. Delete the sample code. Open `google-apps-script/Code.gs` in this repo, click **Raw**, copy everything and paste it in.
+3. Near the top, change `CHANGE-ME` to your own passphrase, for example four random words. Keep it private.
+4. Click **Save**. Name the project "Work Hours Tracker sync".
+5. In the toolbar, pick **setup** in the function list, then click **Run**. Google asks for permission:
+   click **Review permissions**, pick your account, then **Advanced** > **Go to Work Hours Tracker sync** > **Allow**.
+   (Google shows a warning because the script is yours and hasn't been reviewed by Google. That's expected for your own script.)
+   The log then shows the link to your new hours sheet.
+
+### Step 2: Publish the script as a web app (once)
+
+1. Click **Deploy** > **New deployment**. Next to "Select type", click the gear and pick **Web app**.
+2. Set **Execute as** to **Me** and **Who has access** to **Anyone**. ("Anyone" lets the app reach the script without a Google sign-in; your passphrase is what keeps others out.)
+3. Click **Deploy** and copy the **Web app URL** (it ends in `/exec`).
+
+If you change the script later, use **Deploy** > **Manage deployments** > edit (pencil) > Version: **New version** > **Deploy**. The link stays the same.
+
+### Step 3: Connect your devices
+
+1. In the app, go to **Sync between devices**, paste the Web app URL and your passphrase, and tap **Connect**. Hours already on that device are uploaded.
+2. Tap **Copy setup link**, send it to yourself (for example by email or AirDrop), and open it once on each of your other devices, including the Home Screen app. Each opens connected. The setup link works like a key, so keep it private.
+
+After that, each device syncs when you open the app, a moment after every change, and once a minute while the app is open. You can clock in on your tablet and clock out on your computer. The sheet's last four columns show each entry's date, times and hours for easy reading.
+
+To stop syncing on one device, tap **Disconnect**. Your hours stay on that device and in the sheet.
 
 ## Importing hours from a spreadsheet
 
@@ -70,7 +102,8 @@ Note: on a free GitHub plan, Pages only works for **public** repositories. This 
 |--------------|--------------------------------------------------------|
 | `index.html` | The page itself: the layout and all the buttons        |
 | `style.css`  | How it looks: colours, spacing, light and dark mode    |
-| `app.js`     | How it works: clocking, totals, editing, export        |
+| `app.js`     | How it works: clocking, totals, editing, import, export, sync |
+| `google-apps-script/Code.gs` | The sync script you copy into your Google account (optional) |
 
 Each file has comments explaining what every part does, so other developers can follow along and make changes.
 
@@ -82,5 +115,6 @@ Each file has comments explaining what every part does, so other developers can 
 
 ## Changes
 
+- **January 1, 2027**: Added sync between devices through a Google Apps Script and a Google Sheet in your own account (`google-apps-script/Code.gs`), with a setup link to connect other devices in one tap.
 - **January 1, 2027**: Added projects (on the clock card, in each entry, in the edit box and in the CSV), Import CSV, and a "Show 30 more days" button on Past days. CSV export now uses 24-hour times with seconds so it can be imported back.
 - **January 1, 2027**: First version. Clock in and out, notes, daily and weekly totals, past days, edit and delete, add by hand, CSV export, backup and restore.
