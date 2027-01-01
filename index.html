@@ -32,6 +32,11 @@
       <p id="clock-status" class="clock-status">Not clocked in</p>
       <p id="clock-timer" class="clock-timer" aria-live="polite">0:00:00</p>
 
+      <!-- Optional project or client name. Suggestions come from projects used before. -->
+      <label for="project-input" class="field-label">Project (optional)</label>
+      <input id="project-input" type="text" maxlength="80" list="project-list"
+             placeholder="e.g. Client website" autocomplete="off">
+
       <!-- Optional note for the session (what you worked on) -->
       <label for="note-input" class="field-label">Note (optional)</label>
       <input id="note-input" type="text" maxlength="200"
@@ -70,6 +75,8 @@
     <section class="card" aria-labelledby="history-heading">
       <h2 id="history-heading">Past days</h2>
       <div id="history"><!-- filled in by app.js --></div>
+      <!-- Shown only when there are more past days than currently listed -->
+      <button id="history-more" class="btn btn-secondary" type="button" hidden>Show 30 more days</button>
     </section>
 
     <!-- ===== Data: export and backup tools ===== -->
@@ -77,18 +84,26 @@
       <h2 id="data-heading">Your data</h2>
       <p class="muted small">
         Your hours are saved in this browser only. Export a CSV for a spreadsheet,
+        import hours from a CSV (for example, one exported from a spreadsheet),
         or save a backup file to move your hours to another device.
       </p>
       <div class="button-row">
         <button id="export-csv" class="btn btn-secondary" type="button">Export CSV</button>
-        <button id="backup-json" class="btn btn-secondary" type="button">Save backup</button>
         <!-- The real file picker is hidden; the label acts as its button -->
+        <label class="btn btn-secondary" for="import-csv">Import CSV</label>
+        <input id="import-csv" type="file" accept=".csv,text/csv" hidden>
+        <button id="backup-json" class="btn btn-secondary" type="button">Save backup</button>
         <label class="btn btn-secondary" for="restore-json">Restore backup</label>
         <input id="restore-json" type="file" accept="application/json,.json" hidden>
       </div>
+      <!-- Result of the last import, e.g. "Imported 633 entries" -->
+      <p id="data-message" class="small" role="status" hidden></p>
     </section>
 
   </main>
+
+  <!-- Project suggestions for the Project boxes, filled in by app.js -->
+  <datalist id="project-list"></datalist>
 
   <!-- ===== Edit dialog: used for both "edit entry" and "add entry by hand" ===== -->
   <dialog id="edit-dialog" class="dialog">
@@ -100,6 +115,9 @@
 
       <label for="edit-end" class="field-label">End</label>
       <input id="edit-end" type="datetime-local" required>
+
+      <label for="edit-project" class="field-label">Project</label>
+      <input id="edit-project" type="text" maxlength="80" list="project-list" autocomplete="off">
 
       <label for="edit-note" class="field-label">Note</label>
       <input id="edit-note" type="text" maxlength="200">

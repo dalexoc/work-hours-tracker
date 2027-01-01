@@ -249,3 +249,8 @@ input[type="datetime-local"] {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---------- 9. Projects (added Jan 1, 2027) ---------- */
+
+/* Project name shown before the note in each entry row */
+.entry-project { font-weight: 600; color: var(--text); }

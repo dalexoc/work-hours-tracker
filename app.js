@@ -8,15 +8,18 @@
     4. Rendering    – draw Today, This week and Past days
     5. Edit dialog  – edit an entry or add one by hand
     6. Export and backup – CSV export, JSON backup and restore
-    7. Start-up     – wire up buttons and draw the page
+    7. Import CSV   – bring in hours from a spreadsheet export
+    8. Start-up     – wire up buttons and draw the page
 
   Data model: a single array of "entries". Each entry looks like:
     {
       id:    "k2x9...",               // unique id, used for edit and delete
       start: "2027-01-01T13:00:00.000Z", // ISO date/time when work started
       end:   "2027-01-01T15:30:00.000Z", // ISO date/time when work ended, or null while running
+      project: "Client website",        // optional project or client name (added Jan 1, 2027)
       note:  "Client call"              // optional text
     }
+  Entries saved before the project field existed simply have no project; that's fine.
   An entry counts toward the day it STARTED on (in the device's local time).
   Only one entry can be running (end: null) at a time.
 */
@@ -65,6 +68,10 @@ let weekOffset = 0;
 
 // Id of the entry being edited in the dialog, or null when adding a new one.
 let editingId = null;
+
+// How many past days the "Past days" card lists. "Show 30 more days" raises it.
+const HISTORY_PAGE = 30;
+let historyLimit = HISTORY_PAGE;
 
 /* ===================== 2. Time helpers ===================== */
 
@@ -156,18 +163,22 @@ function runningEntry() {
 function toggleClock() {
   const running = runningEntry();
   const noteInput = document.getElementById("note-input");
+  const projectInput = document.getElementById("project-input");
 
   if (running) {
-    // Clock out: close the open entry, keeping any note typed while it ran.
+    // Clock out: close the open entry, keeping any project and note typed while it ran.
     running.end = new Date().toISOString();
+    running.project = projectInput.value.trim();
     running.note = noteInput.value.trim();
     noteInput.value = "";
+    projectInput.value = "";
   } else {
     // Clock in: start a new open entry.
     entries.push({
       id: makeId(),
       start: new Date().toISOString(),
       end: null,
+      project: projectInput.value.trim(),
       note: noteInput.value.trim(),
     });
   }
@@ -179,6 +190,7 @@ function toggleClock() {
 
 /** Redraws every part of the page from the `entries` array. */
 function render() {
+  renderProjectList();
   renderClock();
   renderToday();
   renderWeek();
@@ -193,6 +205,7 @@ function renderClock() {
   const status = document.getElementById("clock-status");
   const timer = document.getElementById("clock-timer");
   const noteInput = document.getElementById("note-input");
+  const projectInput = document.getElementById("project-input");
 
   card.classList.toggle("is-running", Boolean(running));
   button.classList.toggle("is-stop", Boolean(running));
@@ -204,6 +217,10 @@ function renderClock() {
     // Show the running entry's note, unless the user is typing in the box right now.
     if (document.activeElement !== noteInput && !noteInput.value) {
       noteInput.value = running.note || "";
+    }
+    // Same for the running entry's project.
+    if (document.activeElement !== projectInput && !projectInput.value) {
+      projectInput.value = running.project || "";
     }
   } else {
     status.textContent = "Not clocked in";
@@ -230,10 +247,18 @@ function buildEntryRow(entry) {
   times.textContent = `${formatTime(entry.start)} – ${entry.end ? formatTime(entry.end) : "now"}`;
   main.appendChild(times);
 
-  if (entry.note) {
+  // Project and note on one line, e.g. "Client website · weekly report"
+  if (entry.project || entry.note) {
     const note = document.createElement("div");
     note.className = "entry-note";
-    note.textContent = entry.note;
+    if (entry.project) {
+      const project = document.createElement("span");
+      project.className = "entry-project";
+      project.textContent = entry.project;
+      note.appendChild(project);
+    }
+    if (entry.project && entry.note) note.append(" · ");
+    if (entry.note) note.append(entry.note);
     main.appendChild(note);
   }
 
@@ -264,6 +289,18 @@ function buildEntryRow(entry) {
 
   li.append(main, duration, actions);
   return li;
+}
+
+/** Fills the Project suggestions list with every project used so far, A to Z. */
+function renderProjectList() {
+  const names = [...new Set(entries.map((e) => (e.project || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const options = names.map((name) => {
+    const option = document.createElement("option");
+    option.value = name;
+    return option;
+  });
+  document.getElementById("project-list").replaceChildren(...options);
 }
 
 /** Shows "No entries yet" style text inside a list. */
@@ -351,6 +388,10 @@ function renderHistory() {
     .sort()
     .reverse();
 
+  // Only list the newest `historyLimit` days; the button shows more.
+  const moreButton = document.getElementById("history-more");
+  moreButton.hidden = keys.length <= historyLimit;
+
   if (!keys.length) {
     const p = document.createElement("p");
     p.className = "empty";
@@ -359,7 +400,7 @@ function renderHistory() {
     return;
   }
 
-  const blocks = keys.map((key) => {
+  const blocks = keys.slice(0, historyLimit).map((key) => {
     const block = document.createElement("div");
     block.className = "history-day";
 
@@ -408,6 +449,7 @@ function openEditDialog(id = null) {
     document.getElementById("edit-title").textContent = "Edit entry";
     document.getElementById("edit-start").value = toInputValue(entry.start);
     document.getElementById("edit-end").value = toInputValue(entry.end);
+    document.getElementById("edit-project").value = entry.project || "";
     document.getElementById("edit-note").value = entry.note || "";
   } else {
     const now = new Date();
@@ -415,6 +457,7 @@ function openEditDialog(id = null) {
     document.getElementById("edit-title").textContent = "Add entry";
     document.getElementById("edit-start").value = toInputValue(anHourAgo.toISOString());
     document.getElementById("edit-end").value = toInputValue(now.toISOString());
+    document.getElementById("edit-project").value = "";
     document.getElementById("edit-note").value = "";
   }
 
@@ -428,6 +471,7 @@ function saveEditDialog(event) {
   const startValue = document.getElementById("edit-start").value;
   const endValue = document.getElementById("edit-end").value;
   const note = document.getElementById("edit-note").value.trim();
+  const project = document.getElementById("edit-project").value.trim();
   const errorBox = document.getElementById("edit-error");
 
   // A datetime-local value has no time zone, so new Date() reads it as local time.
@@ -451,11 +495,12 @@ function saveEditDialog(event) {
     if (entry) {
       entry.start = start.toISOString();
       entry.end = end.toISOString();
+      entry.project = project;
       entry.note = note;
     }
   } else {
     // Add a brand-new finished entry.
-    entries.push({ id: makeId(), start: start.toISOString(), end: end.toISOString(), note });
+    entries.push({ id: makeId(), start: start.toISOString(), end: end.toISOString(), project, note });
   }
 
   saveEntries();
@@ -478,6 +523,13 @@ function downloadFile(filename, text, type) {
   URL.revokeObjectURL(url);
 }
 
+/** Formats a time as 24-hour "HH:MM:SS" in local time, e.g. "14:05:09" (used in CSV export). */
+function format24(iso) {
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 /** Wraps a value in quotes for CSV and doubles any quotes inside it. */
 function csvCell(value) {
   return `"${String(value).replace(/"/g, '""')}"`;
@@ -485,7 +537,8 @@ function csvCell(value) {
 
 /**
  * Exports finished entries as a CSV file that opens in Excel or Google Sheets.
- * Columns: Date, Start, End, Hours (decimal, e.g. 2.50), Note.
+ * Columns: Date, Start, End, Hours (decimal, e.g. 2.50), Project, Note.
+ * Times are 24-hour with seconds (e.g. 14:05:09) so the file can be imported back exactly.
  */
 function exportCsv() {
   const finished = entries
@@ -497,13 +550,14 @@ function exportCsv() {
     return;
   }
 
-  const rows = [["Date", "Start", "End", "Hours", "Note"]];
+  const rows = [["Date", "Start", "End", "Hours", "Project", "Note"]];
   for (const e of finished) {
     rows.push([
       dayKey(new Date(e.start)),
-      formatTime(e.start),
-      formatTime(e.end),
+      format24(e.start),
+      format24(e.end),
       (entryMs(e) / 3600000).toFixed(2),
+      e.project || "",
       e.note || "",
     ]);
   }
@@ -545,7 +599,169 @@ function restoreJson(event) {
   reader.readAsText(file);
 }
 
-/* ===================== 7. Start-up ===================== */
+/* ===================== 7. Import CSV ===================== */
+
+/*
+  Import reads a CSV file and adds its rows as finished entries.
+  It understands:
+    - this app's own export (Date, Start, End, Hours, Project, Note)
+    - spreadsheet exports with headers such as "Date", "Start time", "End time" or
+      "Time Stop", "Project" or "Project Name", "Description" or "Note"
+  Dates can be "2027-03-15", "March 15, 2027" or "Mar 15, 2027".
+  Times can be "14:05", "14:05:30", "2:05 PM" or "2:05:30 PM".
+  Rows whose start time (to the minute) already exists are skipped, so importing the
+  same file twice doesn't create doubles. Other rows that can't be read are counted and skipped.
+*/
+
+/** Splits CSV text into rows of cells. Handles quoted cells with commas, quotes and line breaks. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  text = text.replace(/^\uFEFF/, ""); // drop the invisible "byte order mark" some apps add
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } // "" inside quotes = one quote
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++; // treat \r\n as one line break
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim() !== "")); // drop blank lines
+}
+
+// Month names for reading dates like "March 15, 2027"
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Reads a date cell. Returns [year, monthIndex, day] or null. */
+function parseDateCell(text) {
+  const t = text.trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); // 2027-03-15
+  if (m) return [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  m = t.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/); // March 15, 2027 / Mar 15 2027
+  if (m) {
+    const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
+    if (month >= 0) return [Number(m[3]), month, Number(m[2])];
+  }
+  return null;
+}
+
+/** Reads a time cell. Returns [hours, minutes, seconds] in 24-hour time, or null. */
+function parseTimeCell(text) {
+  const m = text.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*([AaPp])?\.?\s*[Mm]?\.?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2]);
+  const sec = Number(m[3] || 0);
+  const ampm = m[4] ? m[4].toLowerCase() : null;
+  if (ampm === "p" && h < 12) h += 12; // 2 PM -> 14
+  if (ampm === "a" && h === 12) h = 0; // 12 AM -> 0
+  if (h > 23 || min > 59 || sec > 59) return null;
+  return [h, min, sec];
+}
+
+/** Finds which column holds each field by looking at the header row's names. */
+function findColumns(header) {
+  const names = header.map((h) => h.trim().toLowerCase());
+  const find = (...options) => names.findIndex((n) => options.includes(n));
+  return {
+    date: find("date", "day"),
+    start: find("start", "start time", "time start", "clock in"),
+    end: find("end", "end time", "time stop", "stop", "stop time", "clock out"),
+    project: find("project", "project name", "client"),
+    note: find("note", "notes", "description"),
+  };
+}
+
+/** Turns CSV text into new entries. Returns { added, duplicates, unreadable }. */
+function importCsvText(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new Error("The file has no rows to import.");
+
+  const cols = findColumns(rows[0]);
+  if (cols.date < 0 || cols.start < 0 || cols.end < 0) {
+    throw new Error("The file needs Date, Start and End columns.");
+  }
+
+  // Start times already in the app, to the minute, so repeats are skipped.
+  const minuteKey = (d) => `${dayKey(d)}T${d.getHours()}:${d.getMinutes()}`;
+  const existing = new Set(entries.map((e) => minuteKey(new Date(e.start))));
+
+  const result = { added: 0, duplicates: 0, unreadable: 0 };
+  const cellAt = (row, i) => (i >= 0 && row[i] !== undefined ? row[i].trim() : "");
+
+  for (const row of rows.slice(1)) {
+    const date = parseDateCell(cellAt(row, cols.date));
+    const startTime = parseTimeCell(cellAt(row, cols.start));
+    const endTime = parseTimeCell(cellAt(row, cols.end));
+    if (!date || !startTime || !endTime) { result.unreadable++; continue; }
+
+    // Build local date/times. If the end is earlier than the start, the work went past midnight.
+    const start = new Date(date[0], date[1], date[2], ...startTime);
+    const end = new Date(date[0], date[1], date[2], ...endTime);
+    if (end < start) end.setDate(end.getDate() + 1);
+    if (end - start <= 0 || end - start > 24 * 60 * 60 * 1000) { result.unreadable++; continue; }
+
+    const key = minuteKey(start);
+    if (existing.has(key)) { result.duplicates++; continue; }
+    existing.add(key);
+
+    entries.push({
+      id: makeId(),
+      start: start.toISOString(),
+      end: end.toISOString(),
+      project: cellAt(row, cols.project).slice(0, 80),
+      note: cellAt(row, cols.note).slice(0, 200),
+    });
+    result.added++;
+  }
+  return result;
+}
+
+/** Shows a short result line under the data buttons. */
+function showDataMessage(text) {
+  const box = document.getElementById("data-message");
+  box.textContent = text;
+  box.hidden = false;
+}
+
+/** Reads the CSV file the user picked and imports it after they confirm. */
+function importCsv(event) {
+  const file = event.target.files[0];
+  event.target.value = ""; // reset so the same file can be picked again later
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (!confirm(`Import hours from "${file.name}"? Entries you already have are kept.`)) return;
+    try {
+      const before = entries.length;
+      const result = importCsvText(reader.result);
+      if (entries.length !== before) saveEntries();
+      historyLimit = HISTORY_PAGE;
+      render();
+      showDataMessage(
+        `Imported ${result.added} entries.` +
+        (result.duplicates ? ` Skipped ${result.duplicates} already in the app.` : "") +
+        (result.unreadable ? ` Skipped ${result.unreadable} rows that couldn't be read.` : "")
+      );
+    } catch (err) {
+      showDataMessage(`Nothing was imported: ${err.message}`);
+      console.error(err);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ===================== 8. Start-up ===================== */
 
 document.getElementById("clock-button").addEventListener("click", toggleClock);
 document.getElementById("add-entry-button").addEventListener("click", () => openEditDialog());
@@ -556,12 +772,21 @@ document.getElementById("next-week").addEventListener("click", () => { weekOffse
 document.getElementById("export-csv").addEventListener("click", exportCsv);
 document.getElementById("backup-json").addEventListener("click", backupJson);
 document.getElementById("restore-json").addEventListener("change", restoreJson);
+document.getElementById("import-csv").addEventListener("change", importCsv);
+document.getElementById("history-more").addEventListener("click", () => { historyLimit += HISTORY_PAGE; renderHistory(); });
 
-// Save the note while a session is running, so it isn't lost if the page closes.
+// Save the note and project while a session is running, so they aren't lost if the page closes.
 document.getElementById("note-input").addEventListener("input", (event) => {
   const running = runningEntry();
   if (running) {
     running.note = event.target.value.trim();
+    saveEntries();
+  }
+});
+document.getElementById("project-input").addEventListener("input", (event) => {
+  const running = runningEntry();
+  if (running) {
+    running.project = event.target.value.trim();
     saveEntries();
   }
 });

@@ -7,12 +7,14 @@ It's one web page made of three files. There's nothing to install, no account an
 ## What it does
 
 - **Clock in and clock out** with one big button, with a live timer while you work
-- **Add a note** to each work session (for example, which client it was for)
+- **Pick a project** for each work session, with suggestions from projects you've used before
+- **Add a note** to each work session (what you worked on)
 - **Today's total**, plus a list of today's sessions
 - **This week**: a bar for each day, Monday to Sunday, with the week's total. Use the arrows to look at earlier weeks.
-- **Past days**: every earlier day with its sessions and total
+- **Past days**: earlier days with their sessions and totals, 30 days at a time
 - **Edit or delete** any session, or **add one by hand** if you forgot to clock in
 - **Export CSV** to open your hours in Excel or Google Sheets
+- **Import CSV** to bring in hours from a spreadsheet
 - **Save backup / Restore backup** to move your hours to another device
 
 ## How to open it
@@ -35,6 +37,22 @@ Your hours are saved **in the browser you use the app in** (this is called local
 - Each browser and device keeps its own copy. Hours logged on your tablet won't show on your computer by themselves.
 - To move your hours, tap **Save backup** on one device, then **Restore backup** on the other.
 - Clearing your browser's history or site data can erase your hours, so export a CSV or save a backup now and then.
+
+## Importing hours from a spreadsheet
+
+Tap **Import CSV** and pick a CSV file. The first row must name the columns. The app looks for:
+
+| Column  | Names it understands                              | Example values                 |
+|---------|---------------------------------------------------|--------------------------------|
+| Date    | Date, Day                                         | 2027-03-15, March 15, 2027      |
+| Start   | Start, Start time, Clock in                       | 08:30, 8:30:15 AM              |
+| End     | End, End time, Time Stop, Stop, Clock out         | 17:00, 5:00 PM                 |
+| Project | Project, Project Name, Client (optional)          | Client website                 |
+| Note    | Note, Notes, Description (optional)               | weekly report                  |
+
+Other columns (like a Total column) are ignored. If the end time is earlier than the start time, the session is counted as going past midnight. Rows that start at the same minute as an entry you already have are skipped, so importing the same file twice won't double your hours.
+
+From Google Sheets, use **File** > **Download** > **Comma-separated values (.csv)** to make a CSV of one tab.
 
 ## Running it online (optional)
 
@@ -64,4 +82,5 @@ Each file has comments explaining what every part does, so other developers can 
 
 ## Changes
 
+- **January 1, 2027**: Added projects (on the clock card, in each entry, in the edit box and in the CSV), Import CSV, and a "Show 30 more days" button on Past days. CSV export now uses 24-hour times with seconds so it can be imported back.
 - **January 1, 2027**: First version. Clock in and out, notes, daily and weekly totals, past days, edit and delete, add by hand, CSV export, backup and restore.
